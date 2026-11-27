@@ -22,7 +22,7 @@ local MENU_ITEMS = {
     {
         mode = "smart",
         label = "智能整理",
-        tip = "工具 → 食物 → 可燃材料 → 其余",
+        tip = "工具 → 穿戴 → 食物 → 可燃材料 → 其余",
     },
     {
         mode = "merge",

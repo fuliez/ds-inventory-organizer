@@ -234,7 +234,20 @@ local function IsBurnableMaterial(item)
     return false
 end
 
--- 计算物品的主分类 (1=工具, 2=食物, 3=可燃烧材料, 4=其余物品) 与类内细分子序
+-- 判断是否为穿戴类物品（护甲、头盔/帽子、衣物/护符/背包、雨伞、船只装备等）
+-- 排除可堆叠的投掷消耗品（如海难/哈姆雷特的 poop 便便带有 equippable + stackable）
+local function IsWearableItem(item)
+    local cmp = item.components
+    if cmp == nil or cmp.equippable == nil then
+        return false
+    end
+    if cmp.stackable ~= nil then
+        return false
+    end
+    return true
+end
+
+-- 计算物品的主分类 (1=工具, 2=穿戴, 3=食物, 4=可燃烧材料, 5=其余物品) 与类内细分子序
 function OrganizerSort.ClassifyItem(item, tool_scope)
     tool_scope = tool_scope or "all"
 
@@ -249,7 +262,24 @@ function OrganizerSort.ClassifyItem(item, tool_scope)
         return 1, 3
     end
 
-    -- 2. 食物类
+    -- 2. 穿戴类物品（护甲 > 头部 > 身体/护符/背包 > 手持非工具穿戴如雨伞 > 船只装备）
+    if IsWearableItem(item) then
+        local cmp = item.components
+        local eslot = cmp.equippable.equipslot
+        if cmp.armor ~= nil then
+            return 2, 1
+        elseif eslot == "head" then
+            return 2, 2
+        elseif eslot == "body" then
+            return 2, 3
+        elseif eslot == "hands" then
+            return 2, 4
+        else
+            return 2, 5
+        end
+    end
+
+    -- 3. 食物类
     if IsFoodItem(item) then
         local foodtype = item.components.edible.foodtype or "GENERIC"
         local sub = FOOD_SUBORDER[foodtype] or 4
@@ -259,34 +289,32 @@ function OrganizerSort.ClassifyItem(item, tool_scope)
         elseif item.prefab == "petals" or item.prefab == "petals_evil" then
             sub = 7
         end
-        return 2, sub
+        return 3, sub
     end
 
-    -- 3. 可燃烧材料类
+    -- 4. 可燃烧材料类
     if IsBurnableMaterial(item) then
         -- 常用燃料按燃料值降序聚类（木板/木头/木炭 > 树枝/干草 > 其他）
         local fuelval = item.components.fuel and item.components.fuel.fuelvalue or 0
         if fuelval >= 45 then
-            return 3, 1
-        elseif fuelval >= 15 then
-            return 3, 2
-        else
-            return 3, 3
-        end
-    end
-
-    -- 4. 其余物品（内部按：护甲/装备 > 矿石/宝石 > 其他杂物）
-    local cmp = item.components
-    if cmp then
-        if cmp.armor ~= nil or cmp.equippable ~= nil then
             return 4, 1
-        elseif cmp.edible ~= nil and cmp.edible.foodtype == "ELEMENTAL" then
+        elseif fuelval >= 15 then
             return 4, 2
-        elseif item:HasTag("gem") then
+        else
             return 4, 3
         end
     end
-    return 4, 4
+
+    -- 5. 其余物品（内部按：矿石/元素 > 宝石 > 其他杂物）
+    local cmp = item.components
+    if cmp then
+        if cmp.edible ~= nil and cmp.edible.foodtype == "ELEMENTAL" then
+            return 5, 1
+        elseif item:HasTag("gem") then
+            return 5, 2
+        end
+    end
+    return 5, 3
 end
 
 -- 获取物品的稳定比较辅助值：堆叠数量、耐久/新鲜度百分比、显示名称
