@@ -16,7 +16,7 @@ local OrganizerMenu = GLOBAL.require("widgets/organizer_menu")
 -- 读取 Mod 配置项
 local MODIFIER_KEY = GetModConfigData("modifier_key")
 if MODIFIER_KEY == nil then
-    MODIFIER_KEY = "alt"
+    MODIFIER_KEY = "none"
 end
 
 local SUPPORT_OTHER_CONTAINERS = GetModConfigData("support_other_containers")
@@ -40,7 +40,7 @@ local CONFIG = {
     perishable_order = PERISHABLE_ORDER,
 }
 
--- 判断当前是否按下了配置的触发修饰键（用于有物品的格子上右键也能弹出菜单）
+-- 判断当前是否按下了配置的触发修饰键（仅当用户在配置中主动开启修饰键时生效）
 local function IsModifierPressed()
     if MODIFIER_KEY == "alt" then
         return TheInput:IsKeyDown(KEY_ALT)
@@ -61,6 +61,82 @@ local function HasActiveItem()
     return false
 end
 
+-- 严格判断一个 InvSlot 当前是否放有物品（同时校验 UI tile 与底层容器数据，防止动画期间误判为空）
+local function InvSlotHasItem(slot)
+    if slot == nil then
+        return false
+    end
+    if slot.tile ~= nil and slot.tile.item ~= nil then
+        return true
+    end
+    if slot.container ~= nil and slot.num ~= nil and slot.container.GetItemInSlot ~= nil then
+        if slot.container:GetItemInSlot(slot.num) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+
+-- 严格判断一个 EquipSlot / BoatEquipSlot 当前是否放有装备
+local function EquipSlotHasItem(slot)
+    if slot == nil then
+        return false
+    end
+    if slot.tile ~= nil and slot.tile.item ~= nil then
+        return true
+    end
+    if slot.equipslot ~= nil and slot.owner ~= nil and slot.owner.components and slot.owner.components.inventory then
+        if slot.owner.components.inventory:GetEquippedItem(slot.equipslot) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+
+-- 实时检查当前鼠标指针下最顶层的真实 HUD 控件
+-- 返回：hover_widget, slot_widget, slot_has_item
+local function InspectHoverHUDWidget()
+    local ent = TheInput.GetHUDEntityUnderMouse and TheInput:GetHUDEntityUnderMouse() or nil
+    if ent == nil or ent.widget == nil then
+        return nil, nil, false
+    end
+
+    local hover_widget = ent.widget
+    local cur = hover_widget
+    while cur ~= nil do
+        -- 命中 InvSlot（主物品栏 / 整合背包 / 独立背包 / 箱子 / 船舱格子）
+        if cur.container ~= nil and cur.num ~= nil then
+            return hover_widget, cur, InvSlotHasItem(cur)
+        end
+        -- 命中 EquipSlot / BoatEquipSlot
+        if cur.equipslot ~= nil then
+            return hover_widget, cur, EquipSlotHasItem(cur)
+        end
+        -- 命中其他带 ItemTile 的特殊格子（例如哈姆雷特 SpecialSlot）
+        if cur.tile ~= nil and cur.tile.item ~= nil then
+            return hover_widget, cur, true
+        end
+        cur = cur.parent
+    end
+
+    return hover_widget, nil, false
+end
+
+-- 检查 widget 是否是 target（或其后代）
+local function IsWidgetOrDescendant(widget, target)
+    if widget == nil or target == nil then
+        return false
+    end
+    local cur = widget
+    while cur ~= nil do
+        if cur == target then
+            return true
+        end
+        cur = cur.parent
+    end
+    return false
+end
+
 -- 在 PlayerHud 上获取或懒加载右键菜单实例（位于 HUD 顶层，不被背包/箱子遮挡）
 local function GetOrCreateOrganizerMenu(owner)
     local player = owner or (GetPlayer and GetPlayer() or nil)
@@ -71,7 +147,6 @@ local function GetOrCreateOrganizerMenu(owner)
     local controls = player.HUD.controls
     if controls._inventory_organizer_menu == nil then
         local menu = controls:AddChild(OrganizerMenu(player, CONFIG))
-        -- 保持 hover 悬浮提示在最顶层，菜单紧随其下、高于背包与容器
         if controls.hover and controls.hover.MoveToFront then
             controls.hover:MoveToFront()
         end
@@ -102,16 +177,15 @@ end
 -- ============================================================================
 -- Hook 1：InvSlot（主物品栏格子、整合背包格子、独立背包格子、箱子/冰箱/切斯特/船舱格子）
 -- 规则：
---   1. 按住修饰键（默认 Alt）+ 右键任意格子 → 弹出该格子所属容器的整理菜单
---   2. 普通右键「空格子」（且手里未拿物品）→ 弹出该格子所属容器的整理菜单
---   3. 普通右键「有物品的格子」→ 完全保留原版行为（吃食物/装备/使用/Shift+右键丢弃）
+--   1. 右键「空格子」（且手里未拿物品）→ 弹出该格子所属容器的整理菜单
+--   2. 右键「有物品的格子」→ 默认 100% 保留原版互动（吃/装备/使用/丢弃）；仅在配置开启修饰键且按下时弹菜单
 -- ============================================================================
 AddClassPostConstruct("widgets/invslot", function(self)
     local old_oncontrol = self.OnControl
     self.OnControl = function(slot, control, down)
         if down and control == CONTROL_SECONDARY and slot.focus and slot.container ~= nil then
             if not HasActiveItem() then
-                local has_item = slot.tile ~= nil and slot.tile.item ~= nil
+                local has_item = InvSlotHasItem(slot)
                 if (not has_item) or IsModifierPressed() then
                     if TryOpenOrganizerMenu(slot.owner, slot.container) then
                         return true
@@ -124,10 +198,11 @@ AddClassPostConstruct("widgets/invslot", function(self)
 end)
 
 -- ============================================================================
--- Hook 2：InventoryBar（下方横栏背景与缝隙区域）
--- 严格区分：
---   - 独立背包模式：下方横栏只整理主物品栏（owner.components.inventory）
---   - 整合背包模式：根据鼠标垂直位置自动区分上排主物品栏 vs 下排整合穿戴背包
+-- Hook 2：InventoryBar（下方横栏背景空白区域与空的装备栏格子）
+-- 严格防误触：
+--   - 仅当鼠标真实悬停在背景（bg/bgcover）或「空的装备栏格子」上时才触发
+--   - 只要鼠标下是任意有物品的格子（或焦点链不同步），一律绝不拦截，避免抢占正常物品右键互动
+--   - 整合背包模式下自动区分上排主物品栏 vs 下排穿戴背包
 -- ============================================================================
 AddClassPostConstruct("widgets/inventorybar", function(self)
     local old_oncontrol = self.OnControl
@@ -138,10 +213,36 @@ AddClassPostConstruct("widgets/inventorybar", function(self)
         end
 
         if down and control == CONTROL_SECONDARY and inv.focus and not HasActiveItem() then
+            local hover_widget, slot_widget, slot_has_item = InspectHoverHUDWidget()
+
+            -- 只要鼠标下是任意有物品的格子，绝对不弹出整理菜单
+            if slot_has_item then
+                return false
+            end
+
+            -- 仅允许在背景板（bg / bgcover）或空的装备槽（EquipSlot）上右键触发
+            local allowed = false
+            if slot_widget ~= nil then
+                -- 空的 EquipSlot（空的 InvSlot 已在 Hook 1 处理）
+                if slot_widget.equipslot ~= nil and IsWidgetOrDescendant(slot_widget, inv) then
+                    allowed = true
+                end
+            elseif hover_widget ~= nil then
+                if IsWidgetOrDescendant(hover_widget, inv.bg) or IsWidgetOrDescendant(hover_widget, inv.bgcover) then
+                    allowed = true
+                end
+            end
+
+            if not allowed then
+                return false
+            end
+
             local target_container = inv.owner and inv.owner.components and inv.owner.components.inventory or nil
 
             -- 整合背包展开时，根据鼠标 Y 坐标判断点击在上排（主物品栏）还是下排（穿戴背包）
-            if inv.backpack ~= nil
+            -- 注：空的装备槽位于上排，始终归属主物品栏
+            if slot_widget == nil
+                and inv.backpack ~= nil
                 and inv.backpack.components ~= nil
                 and inv.backpack.components.container ~= nil
                 and inv.backpackinv ~= nil
@@ -168,7 +269,8 @@ AddClassPostConstruct("widgets/inventorybar", function(self)
 end)
 
 -- ============================================================================
--- Hook 3：ContainerWidget（独立背包、箱子、冰箱、切斯特、船舱的背景与缝隙区域）
+-- Hook 3：ContainerWidget（独立背包、箱子、冰箱、切斯特、船舱的背景空白区域）
+-- 严格防误触：仅当鼠标真实悬停在容器背景（bgimage / bganim）上且不在有物品格子上时触发
 -- ============================================================================
 AddClassPostConstruct("widgets/containerwidget", function(self)
     local old_oncontrol = self.OnControl
@@ -179,6 +281,25 @@ AddClassPostConstruct("widgets/containerwidget", function(self)
         end
 
         if down and control == CONTROL_SECONDARY and cw.focus and cw.isopen and not HasActiveItem() then
+            local hover_widget, slot_widget, slot_has_item = InspectHoverHUDWidget()
+
+            -- 只要鼠标下是任意有物品的格子，绝对不弹出整理菜单
+            if slot_has_item then
+                return false
+            end
+
+            -- 仅允许在容器背景图（bgimage / bganim）上右键触发
+            local allowed = false
+            if slot_widget == nil and hover_widget ~= nil then
+                if IsWidgetOrDescendant(hover_widget, cw.bgimage) or IsWidgetOrDescendant(hover_widget, cw.bganim) then
+                    allowed = true
+                end
+            end
+
+            if not allowed then
+                return false
+            end
+
             local target_container = cw.container and cw.container.components and cw.container.components.container or nil
             if TryOpenOrganizerMenu(cw.owner, target_container) then
                 return true

@@ -1,7 +1,7 @@
 name = "背包右键整理"
-description = "在背包、主物品栏或打开的箱子/冰箱/切斯特/船舱区域右键弹出快捷菜单，一键单独整理当前容器内的物品。\n\n默认顺序：工具（含照明/武器）→ 穿戴装备 → 食物 → 可燃烧材料 → 其余物品，并自动合并本容器内同类未满堆叠。\n严格隔离不同容器：整理下方横栏绝不影响穿戴背包，整理背包也绝不影响其他地方。\n满包时可按配置的快捷键（默认 Alt+右键，不与 Shift+右键 丢弃冲突）在任意格子上弹出菜单。\n\n兼容本体 / 巨人国 / 海难 / 哈姆雷特，支持独立背包与整合背包模式。"
+description = "在背包、主物品栏或打开的箱子/冰箱/切斯特/船舱区域右键弹出快捷菜单，一键单独整理当前容器内的物品。\n\n默认顺序：工具（含照明/武器）→ 穿戴装备 → 食物 → 可燃烧材料 → 其余物品，并自动合并本容器内同类未满堆叠。\n严格隔离不同容器：整理下方横栏绝不影响穿戴背包，整理背包也绝不影响其他地方。\n默认仅在空格子（含空装备槽）及背包背景空白区域右键弹出菜单，绝不干扰物品正常右键互动。\n\n兼容本体 / 巨人国 / 海难 / 哈姆雷特，支持独立背包与整合背包模式。"
 author = "fuliez"
-version = "1.0.2"
+version = "1.0.3"
 forumthread = ""
 
 -- 饥荒单机版（含 WeGame / Steam 全 DLC）固定为 API Version 6
@@ -22,12 +22,12 @@ configuration_options =
         label = "满包快捷键",
         options =
         {
+            { description = "仅空格右键", data = "none" },
             { description = "Alt+右键", data = "alt" },
             { description = "Shift右键", data = "shift" },
             { description = "Ctrl+右键", data = "ctrl" },
-            { description = "仅空格右键", data = "none" },
         },
-        default = "alt",
+        default = "none",
     },
     {
         name = "support_other_containers",
