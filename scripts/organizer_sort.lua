@@ -270,7 +270,7 @@ function OrganizerSort.ClassifyItem(item, tool_scope)
             return 2, 1
         elseif eslot == "head" then
             return 2, 2
-        elseif eslot == "body" then
+        elseif eslot == "body" or eslot == "back" or eslot == "neck" then
             return 2, 3
         elseif eslot == "hands" then
             return 2, 4
